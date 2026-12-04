@@ -1,0 +1,23 @@
+{
+  "name": "qwen38-27b-735-882-mtp",
+  "type": "LOAD_BALANCER",
+  "image": "ghcr.io/scwamw8989/qwen38-735-882-mtp-runpod:latest",
+  "gpu": { "pools": ["AMPERE_48", "ADA_48_PRO"], "count": 1, "minCudaVersion": "12.8" },
+  "disk": 20,
+  "ports": ["80/http", "8081/http"],
+  "env": {
+    "PORT": "80",
+    "PORT_HEALTH": "8081",
+    "HEALTH_CHECK_PATH": "/ping",
+    "MODEL_FILE": "Qwen3.8-27B-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-Q6_K.gguf",
+    "CTX_SIZE": "32768",
+    "N_PARALLEL": "2",
+    "SPEC_TYPE": "draft-mtp",
+    "SPEC_DRAFT_N_MAX": "2",
+    "REASONING_EFFORT": "medium"
+  },
+  "mounts": { "network": [{ "volumeId": "NETWORK_VOLUME_ID" }] },
+  "workers": { "min": 0, "max": 2, "idleTimeout": 120 },
+  "scaling": { "type": "REQUEST_COUNT", "requestCount": 2 },
+  "timeout": 330000
+}
