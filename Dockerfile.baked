@@ -1,0 +1,23 @@
+FROM nvidia/cuda:12.4.1-devel-ubuntu22.04
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libopenblas-dev liblapack-dev g++ make cmake git \
+    libssl-dev libcurl4-openssl-dev libjsoncpp-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+RUN git clone https://github.com/ggerganov/llama.cpp.git . && \
+    git checkout v1.1.1 && \
+    cmake -B build -DCMAKE_BUILD_TYPE=Release -DLLAMA_CURL=ON -DGGML_BLAS=ON -DGGML_CUDA=ON && \
+    cmake --build build -j$(nproc)
+
+RUN mkdir /model
+COPY qwen3.8-27b-turbo-fable.gguf /model/
+
+ENV MODEL_PATH=/model/qwen3.8-27b-turbo-fable.gguf
+EXPOSE 8080
+
+ENTRYPOINT ["/app/build/bin/llama-server", \
+    "--model", "/model/qwen3.8-27b-turbo-fable.gguf", \
+    "--host", "0.0.0.0", "--port", "8080", \
+    "--ctx-size", "32768", "--threads", "16", \
+    "--spec-type", "draft-mtp", "--spec-draft-n-max", "2"]
