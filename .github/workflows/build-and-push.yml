@@ -25,7 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # First, so a bad or under-scoped GHCR_PAT fails in about a minute instead of after the build.
+      # First, so an invalid GHCR_PAT fails in about a minute instead of after the build.
+      # Login does not prove the write:packages scope; only the push exercises that.
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
