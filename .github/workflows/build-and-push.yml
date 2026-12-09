@@ -25,6 +25,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # First, so an invalid GHCR_PAT fails in about a minute instead of after the build.
+      # Login does not prove the write:packages scope; only the push exercises that.
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: scwamw8989
+          password: ${{ secrets.GHCR_PAT }}
+
       - name: Disk before cleanup
         run: df -h / /mnt || true
 
@@ -91,13 +100,6 @@ jobs:
       # The context copy is no longer needed; free the space before the push.
       - name: Remove build context
         run: rm -rf "$CTX" && df -h / /mnt || true
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: scwamw8989
-          password: ${{ secrets.GHCR_PAT }}
 
       - name: Push image
         run: docker push "$IMAGE" 2>&1 | tee "$RUNNER_TEMP/push.log"
