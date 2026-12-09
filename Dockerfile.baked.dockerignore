@@ -1,4 +1,3 @@
 # Used by BuildKit only for `docker build -f Dockerfile.baked`.
-# The build needs nothing from the repo except the model file.
+# The build needs nothing from the repo: the model is downloaded inside the build.
 *
-!qwen3.8-27b-turbo-fable.gguf

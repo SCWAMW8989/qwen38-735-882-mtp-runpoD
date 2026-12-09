@@ -1,6 +1,6 @@
 FROM nvidia/cuda:12.4.1-devel-ubuntu22.04
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libopenblas-dev liblapack-dev g++ make cmake git \
+    libopenblas-dev liblapack-dev g++ make cmake git pkg-config curl ca-certificates \
     libssl-dev libcurl4-openssl-dev libjsoncpp-dev \
     && rm -rf /var/lib/apt/lists/*
 
@@ -11,8 +11,15 @@ RUN git clone https://github.com/ggerganov/llama.cpp.git . && \
       -DGGML_NATIVE=OFF -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined && \
     cmake --build build -j$(nproc)
 
-RUN mkdir /model
-COPY qwen3.8-27b-turbo-fable.gguf /model/
+# Download inside the build (no COPY), so the 30 GB file is stored once, in this layer.
+RUN mkdir /model && \
+    url="https://huggingface.co/DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF/resolve/c5d70cf08a2b0e4671e17cf2cc0ce3d822eae83a/Qwen3.8-27B-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-Q8_0.gguf" && \
+    f=/model/qwen3.8-27b-turbo-fable.gguf && \
+    for i in $(seq 1 20); do \
+      [ "$(stat -c %s "$f" 2>/dev/null || echo 0)" -ge 30239020576 ] && break; \
+      curl -sS -L --retry 5 --retry-all-errors --retry-delay 5 -C - -o "$f" "$url" || echo "curl exit $?, retrying"; \
+    done && \
+    echo "54f27515edb20675f289f99b9c6d40d114fb634db21bae3fd4c901661aba85b9  $f" | sha256sum -c -
 
 ENV MODEL_PATH=/model/qwen3.8-27b-turbo-fable.gguf
 EXPOSE 8080

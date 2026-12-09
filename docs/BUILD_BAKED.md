@@ -1,6 +1,6 @@
 # Build: model-baked image (no network volume)
 
-This image is built from `Dockerfile.baked`. It holds llama.cpp **v1.1.1** (CUDA), and the Q8_0 MTP GGUF is copied into `/model`. Nothing is downloaded when the container starts.
+This image is built from `Dockerfile.baked`. It holds llama.cpp **v1.1.1** (CUDA), and the Q8_0 MTP GGUF in `/model`. The build downloads the GGUF from a pinned Hugging Face revision and checks its SHA256; a mismatch fails the build. Nothing is downloaded when the container starts.
 
 The existing `Dockerfile` (network-volume worker) is unchanged.
 
@@ -18,8 +18,8 @@ The existing `Dockerfile` (network-volume worker) is unchanged.
 
 ## Build host requirements
 
-- Docker with BuildKit. BuildKit is the default builder since Docker Engine 23. It's required because only BuildKit reads `Dockerfile.baked.dockerignore`. The legacy builder reads `.dockerignore` instead, which excludes `*.gguf`, so the `COPY` would fail.
-- Free disk: the model is ~30 GB, and BuildKit keeps one copy for the build context and one in the image layer. Plan for roughly 100 GB. This is an estimate, not a measurement.
+- Docker with BuildKit, the default builder since Docker Engine 23. BuildKit reads `Dockerfile.baked.dockerignore`, which keeps the build context nearly empty.
+- Free disk: the model (~30 GB) is stored once, in its image layer, on top of the CUDA devel base and the llama.cpp build. Plan for at least 55 GB. This is an estimate, not a measurement.
 - Outbound access to `github.com`, `huggingface.co` and `ghcr.io`.
 - No GPU is needed to build.
 
@@ -29,20 +29,11 @@ The existing `Dockerfile` (network-volume worker) is unchanged.
 # 1. Source
 git clone https://github.com/scwamw8989/qwen38-735-882-mtp-runpod.git
 cd qwen38-735-882-mtp-runpod
-git checkout claude/dazzling-ptolemy-lkneda   # until merged
 
-# 2. Model into the build context (repo root; *.gguf is git-ignored)
-curl -L -o qwen3.8-27b-turbo-fable.gguf \
-  "https://huggingface.co/DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF/resolve/c5d70cf08a2b0e4671e17cf2cc0ce3d822eae83a/Qwen3.8-27B-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-Q8_0.gguf"
-# If the transfer drops, resume with the same command plus: -C -
-
-# 3. Integrity: stop if this prints anything but OK
-echo "54f27515edb20675f289f99b9c6d40d114fb634db21bae3fd4c901661aba85b9  qwen3.8-27b-turbo-fable.gguf" | sha256sum -c -
-
-# 4. Build
+# 2. Build (downloads the GGUF and checks its SHA256 inside the build)
 docker build -f Dockerfile.baked -t ghcr.io/scwamw8989/qwen38-735-882-mtp-runpod:latest .
 
-# 5. Verify
+# 3. Verify
 docker image ls ghcr.io/scwamw8989/qwen38-735-882-mtp-runpod:latest        # expect >= ~31-32 GB
 docker run --rm --entrypoint ls ghcr.io/scwamw8989/qwen38-735-882-mtp-runpod:latest -l /model
 docker run --rm --entrypoint sha256sum ghcr.io/scwamw8989/qwen38-735-882-mtp-runpod:latest \
@@ -50,7 +41,7 @@ docker run --rm --entrypoint sha256sum ghcr.io/scwamw8989/qwen38-735-882-mtp-run
 docker run --rm --entrypoint /app/build/bin/llama-server \
   ghcr.io/scwamw8989/qwen38-735-882-mtp-runpod:latest --version
 
-# 6. Push (token needs write:packages)
+# 4. Push (token needs write:packages)
 echo "$GHCR_TOKEN" | docker login ghcr.io -u scwamw8989 --password-stdin
 docker push ghcr.io/scwamw8989/qwen38-735-882-mtp-runpod:latest
 ```
