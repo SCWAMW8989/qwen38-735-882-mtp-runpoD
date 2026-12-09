@@ -1,0 +1,129 @@
+name: build-and-push (model-baked image)
+
+# Manual only. Builds Dockerfile.baked with the Q8_0 MTP GGUF baked in and pushes it to GHCR.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash   # bash -eo pipefail, so `docker build | tee` fails when the build fails
+
+env:
+  IMAGE: ghcr.io/scwamw8989/qwen38-735-882-mtp-runpod:latest
+  MODEL_URL: https://huggingface.co/DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF/resolve/c5d70cf08a2b0e4671e17cf2cc0ce3d822eae83a/Qwen3.8-27B-TurboFCFusion-735-882-Here-Uncen-NEO-CODER-MAX-MTP-Q8_0.gguf
+  MODEL_FILE: qwen3.8-27b-turbo-fable.gguf
+  MODEL_SHA256: 54f27515edb20675f289f99b9c6d40d114fb634db21bae3fd4c901661aba85b9
+  MODEL_SIZE: "30239020576"
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Disk before cleanup
+        run: df -h / /mnt || true
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+                      /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift \
+                      /usr/local/share/powershell /usr/local/share/chromium /usr/local/lib/node_modules \
+                      /opt/microsoft /opt/google /opt/az
+          docker system prune -af || true
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile /swapfile || true
+          df -h / /mnt || true
+
+      # The build context holds only the GGUF. It goes on whichever filesystem has room,
+      # preferring /mnt so that / keeps its space for Docker's build storage.
+      - name: Choose build context directory
+        run: |
+          need=$(( MODEL_SIZE / 1024 + 1048576 ))   # KiB: model + 1 GiB margin
+          for d in /mnt /home/runner; do
+            avail=$(df --output=avail -k "$d" 2>/dev/null | tail -1 || echo 0)
+            if [ "${avail:-0}" -ge "$need" ]; then
+              sudo mkdir -p "$d/ctx" && sudo chown "$USER" "$d/ctx"
+              echo "CTX=$d/ctx" >> "$GITHUB_ENV"
+              echo "Build context: $d/ctx (${avail} KiB free)"
+              exit 0
+            fi
+          done
+          echo "::error::No filesystem has room for the 30 GB model"; df -h; exit 1
+
+      - name: Download GGUF
+        run: |
+          for i in $(seq 1 20); do
+            size=$(stat -c %s "$CTX/$MODEL_FILE" 2>/dev/null || echo 0)
+            [ "$size" -ge "$MODEL_SIZE" ] && break
+            echo "attempt $i, resuming at $size bytes"
+            curl -sS -L --retry 5 --retry-all-errors --retry-delay 5 -C - \
+                 -o "$CTX/$MODEL_FILE" "$MODEL_URL" || echo "curl exit $?"
+          done
+          ls -l "$CTX/$MODEL_FILE"
+          [ "$(stat -c %s "$CTX/$MODEL_FILE")" -eq "$MODEL_SIZE" ] || { echo "::error::size mismatch"; exit 1; }
+
+      - name: Verify SHA256
+        run: echo "$MODEL_SHA256  $CTX/$MODEL_FILE" | sha256sum -c -
+
+      - name: Disk before build
+        run: df -h / /mnt || true
+
+      - name: Build image
+        run: |
+          docker build -f Dockerfile.baked -t "$IMAGE" "$CTX" 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Verify image
+        run: |
+          docker image ls "$IMAGE"
+          bytes=$(docker image inspect --format '{{.Size}}' "$IMAGE")
+          echo "IMAGE_BYTES=$bytes" >> "$GITHUB_ENV"
+          echo "Image size: $bytes bytes ($(numfmt --to=iec "$bytes"))"
+          docker run --rm --entrypoint ls "$IMAGE" -l /model/"$MODEL_FILE"
+          docker run --rm --entrypoint /app/build/bin/llama-server "$IMAGE" --version || true
+
+      # The context copy is no longer needed; free the space before the push.
+      - name: Remove build context
+        run: rm -rf "$CTX" && df -h / /mnt || true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: scwamw8989
+          password: ${{ secrets.GHCR_PAT }}
+
+      - name: Push image
+        run: docker push "$IMAGE" 2>&1 | tee "$RUNNER_TEMP/push.log"
+
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## build-and-push: ${{ job.status }}"
+            echo
+            echo "- Image: \`$IMAGE\`"
+            if [ -n "${IMAGE_BYTES:-}" ]; then
+              echo "- Image size: ${IMAGE_BYTES} bytes ($(numfmt --to=iec "$IMAGE_BYTES"))"
+            else
+              echo "- Image size: not built"
+            fi
+            [ -f "$RUNNER_TEMP/push.log" ] && echo "- Push digest: \`$(grep -o 'digest: sha256:[0-9a-f]*' "$RUNNER_TEMP/push.log" | tail -1)\`"
+            echo
+            echo "### Disk at end"
+            echo '```'
+            df -h / /mnt || true
+            echo '```'
+            if [ -f "$RUNNER_TEMP/build.log" ]; then
+              echo "### Build log (last 40 lines)"
+              echo '```'
+              tail -40 "$RUNNER_TEMP/build.log"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
